@@ -8,6 +8,9 @@ const os = require("os");
 const args = process.argv.slice(2);
 let transcriptPath = null;
 let projectFilter = null;
+let desktopMode = false;
+let desktopFilter = null;
+let listMode = null; // "projects", "desktop", or "all"
 let port = 3200;
 let scrollback = 0; // 0 = unlimited
 
@@ -16,6 +19,19 @@ for (let i = 0; i < args.length; i++) {
     transcriptPath = args[++i];
   } else if (args[i] === "--project" && args[i + 1]) {
     projectFilter = args[++i];
+  } else if (args[i] === "--desktop") {
+    desktopMode = true;
+    // Optional filter after --desktop
+    if (args[i + 1] && !args[i + 1].startsWith("--")) {
+      desktopFilter = args[++i];
+    }
+  } else if (args[i] === "--list") {
+    const next = args[i + 1];
+    if (next === "desktop" || next === "projects" || next === "all") {
+      listMode = args[++i];
+    } else {
+      listMode = "all";
+    }
   } else if (args[i] === "--port" && args[i + 1]) {
     port = parseInt(args[++i], 10);
   } else if (args[i] === "--scrollback" && args[i + 1]) {
@@ -27,13 +43,26 @@ Options:
   --project <name>       Find latest session for a project (fuzzy match on directory name)
                          e.g. --project ProjectA
                               --project "my-app"
+  --desktop [filter]     Use a Claude Desktop app Code mode session
+                         With no filter: picks the most recent desktop session
+                         With a filter: fuzzy match on session title
+                         e.g. --desktop
+                              --desktop "humidifier"
+  --list [group]         List available sessions and exit
+                         --list             all sessions (projects + desktop)
+                         --list projects    CLI/IDE projects only
+                         --list desktop     Desktop app sessions only
   --transcript <path>    Use a specific .jsonl transcript file
   --port <number>        Port to listen on (default: 3200)
   --scrollback <number>  Only send the last N entries to new viewers (default: all)
 
 Examples:
   node server.js                                    # auto-detect most recent session anywhere
+  node server.js --list                             # see all available sessions
+  node server.js --list desktop                     # see desktop sessions only
   node server.js --project ProjectA                 # latest session in a project matching "ProjectA"
+  node server.js --desktop                          # most recent Claude Desktop session
+  node server.js --desktop "car wash"               # desktop session matching title
   node server.js --scrollback 50                    # new viewers only see the last 50 messages
   node server.js --transcript ~/.claude/projects/-Users-rew-src-ProjectA/abc123.jsonl
 `);
@@ -43,6 +72,10 @@ Examples:
 
 // --- Find transcript ---
 const claudeDir = path.join(os.homedir(), ".claude", "projects");
+const desktopDirs = [
+  path.join(os.homedir(), "Library", "Application Support", "Claude", "local-agent-mode-sessions"),
+  path.join(os.homedir(), "Library", "Application Support", "Claude", "claude-code-sessions"),
+];
 
 function findLatestJsonl(dir) {
   let newest = null;
@@ -73,6 +106,120 @@ function findLatestJsonl(dir) {
 
   scanDir(dir);
   return newest;
+}
+
+// --- Desktop session discovery ---
+function findDesktopSessions() {
+  const sessions = [];
+
+  for (const baseDir of desktopDirs) {
+    if (!fs.existsSync(baseDir)) continue;
+
+    // Walk: baseDir/<accountId>/<orgId>/
+    let accountDirs;
+    try {
+      accountDirs = fs.readdirSync(baseDir, { withFileTypes: true }).filter(e => e.isDirectory() && e.name !== "skills-plugin");
+    } catch { continue; }
+
+    for (const acct of accountDirs) {
+      const acctPath = path.join(baseDir, acct.name);
+      let orgDirs;
+      try {
+        orgDirs = fs.readdirSync(acctPath, { withFileTypes: true }).filter(e => e.isDirectory());
+      } catch { continue; }
+
+      for (const org of orgDirs) {
+        const orgPath = path.join(acctPath, org.name);
+        let entries;
+        try {
+          entries = fs.readdirSync(orgPath);
+        } catch { continue; }
+
+        for (const name of entries) {
+          // Look for local_<id>.json metadata files
+          if (!name.startsWith("local_") || !name.endsWith(".json")) continue;
+          const sessionId = name.replace(/^local_/, "").replace(/\.json$/, "");
+          const metaPath = path.join(orgPath, name);
+          const auditPath = path.join(orgPath, `local_${sessionId}`, "audit.jsonl");
+
+          if (!fs.existsSync(auditPath)) continue;
+
+          let meta = {};
+          try {
+            meta = JSON.parse(fs.readFileSync(metaPath, "utf-8"));
+          } catch {}
+
+          let mtime = 0;
+          try {
+            mtime = fs.statSync(auditPath).mtimeMs;
+          } catch {}
+
+          // Distinguish Code vs Cowork: Cowork sessions have cwd starting with /sessions/
+          const cwd = meta.cwd || "";
+          const mode = cwd.startsWith("/sessions/") ? "Cowork" : "Code";
+
+          sessions.push({
+            title: meta.title || "(untitled)",
+            mode,
+            model: meta.model || "",
+            lastActivity: meta.lastActivityAt || mtime,
+            created: meta.createdAt || 0,
+            auditPath,
+            metaPath,
+            mtime,
+          });
+        }
+      }
+    }
+  }
+
+  sessions.sort((a, b) => b.mtime - a.mtime);
+  return sessions;
+}
+
+function findDesktopTranscript(filter) {
+  const sessions = findDesktopSessions();
+
+  if (sessions.length === 0) {
+    console.error("No Claude Desktop sessions found.");
+    console.error("Looked in:");
+    for (const d of desktopDirs) console.error(`  ${d}`);
+    process.exit(1);
+  }
+
+  function formatSession(s) {
+    const date = new Date(s.mtime).toLocaleDateString();
+    return `[${s.mode}] "${s.title}" (${date})`;
+  }
+
+  if (!filter) {
+    // Return most recent
+    const s = sessions[0];
+    console.log(`Desktop session: ${formatSession(s)}`);
+    return s.auditPath;
+  }
+
+  // Fuzzy match on title
+  const lower = filter.toLowerCase();
+  let match = sessions.find(s => s.title.toLowerCase().includes(lower));
+
+  if (!match) {
+    // Try matching words
+    const words = lower.split(/\s+/).filter(Boolean);
+    match = sessions.find(s => words.every(w => s.title.toLowerCase().includes(w)));
+  }
+
+  if (!match) {
+    console.error(`No desktop session matching "${filter}"`);
+    console.error("\nAvailable desktop sessions:");
+    for (const s of sessions.slice(0, 10)) {
+      console.error(`  ${formatSession(s)}`);
+    }
+    process.exit(1);
+  }
+
+  console.log(`Desktop session: ${formatSession(match)}`);
+  return match.auditPath;
 }
 
 function findProjectDir(filter) {
@@ -137,26 +284,80 @@ function findProjectDir(filter) {
   return match.full;
 }
 
+// --- List mode ---
+if (listMode) {
+  function listProjects() {
+    if (!fs.existsSync(claudeDir)) return [];
+    return fs.readdirSync(claudeDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => {
+        const full = path.join(claudeDir, e.name);
+        const decoded = e.name.replace(/^-/, "/").replace(/-/g, "/");
+        const latest = findLatestJsonl(full);
+        let mtime = 0;
+        if (latest) {
+          try { mtime = fs.statSync(latest).mtimeMs; } catch {}
+        }
+        return { decoded, mtime, path: latest };
+      })
+      .filter((d) => d.path)
+      .sort((a, b) => b.mtime - a.mtime);
+  }
+
+  if (listMode === "projects" || listMode === "all") {
+    const projects = listProjects();
+    if (projects.length > 0) {
+      console.log("CLI/IDE Projects:");
+      for (const p of projects.slice(0, 15)) {
+        const date = new Date(p.mtime).toLocaleDateString();
+        console.log(`  ${p.decoded}  (${date})`);
+      }
+    } else {
+      console.log("CLI/IDE Projects: (none found)");
+    }
+  }
+
+  if (listMode === "desktop" || listMode === "all") {
+    const sessions = findDesktopSessions();
+    if (listMode === "all" && sessions.length > 0) console.log("");
+    if (sessions.length > 0) {
+      console.log("Desktop Sessions:");
+      for (const s of sessions.slice(0, 15)) {
+        const date = new Date(s.mtime).toLocaleDateString();
+        console.log(`  [${s.mode}] "${s.title}"  (${date})`);
+      }
+    } else {
+      console.log("Desktop Sessions: (none found)");
+    }
+  }
+
+  process.exit(0);
+}
+
 if (!transcriptPath) {
-  let searchDir;
-  if (projectFilter) {
-    searchDir = findProjectDir(projectFilter);
+  if (desktopMode) {
+    transcriptPath = findDesktopTranscript(desktopFilter);
+  } else if (projectFilter) {
+    const searchDir = findProjectDir(projectFilter);
     console.log(`Matched project: ${searchDir}`);
-  } else {
-    if (!fs.existsSync(claudeDir)) {
-      console.error("No ~/.claude/projects directory found");
+    transcriptPath = findLatestJsonl(searchDir);
+    if (!transcriptPath) {
+      console.error(`No .jsonl sessions found for project matching "${projectFilter}"`);
       process.exit(1);
     }
-    searchDir = claudeDir;
-  }
-  transcriptPath = findLatestJsonl(searchDir);
-  if (!transcriptPath) {
-    console.error(
-      projectFilter
-        ? `No .jsonl sessions found for project matching "${projectFilter}"`
-        : "No .jsonl transcript files found in ~/.claude/projects/"
-    );
-    process.exit(1);
+  } else {
+    // Auto-detect: only check CLI/IDE projects (not desktop — those may contain personal content)
+    if (!fs.existsSync(claudeDir)) {
+      console.error("No ~/.claude/projects directory found.");
+      console.error("(Use --desktop to view Claude Desktop app sessions.)");
+      process.exit(1);
+    }
+    transcriptPath = findLatestJsonl(claudeDir);
+    if (!transcriptPath) {
+      console.error("No .jsonl transcript files found in ~/.claude/projects/");
+      console.error("(Use --desktop to view Claude Desktop app sessions.)");
+      process.exit(1);
+    }
   }
 }
 

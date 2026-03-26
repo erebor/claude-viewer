@@ -88,9 +88,9 @@ Both `user` and `assistant` entries have `message.content` which is an **array o
 ### What It Does
 
 1. **Starts up** and serves the web viewer on a configurable port (default 3200)
-2. **Finds a session** via `--project` (fuzzy match), `--transcript` (explicit path), or auto-detect (most recently modified `.jsonl` across all projects)
+2. **Finds a session** via `--project` (fuzzy match on CLI projects), `--desktop` (Claude Desktop Code mode sessions by title), `--transcript` (explicit path), or auto-detect (most recently modified session across both CLI and Desktop)
 3. **Reads the JSONL file** from the beginning, parses all existing entries, holds them in memory
-4. **Polls the file** for new lines appended (every 1.5s), or responds instantly to hook notifications via `POST /api/hook`
+4. **Polls the file** for new lines appended (every 200ms), or responds instantly to hook notifications via `POST /api/hook`
 5. **Pushes updates** to connected WebSocket clients whenever new entries appear
 6. **On new WebSocket connection**, sends conversation history (optionally limited by `--scrollback`)
 7. **Relays viewer chat** — viewers can send text messages and images that are broadcast to all connected clients
@@ -100,12 +100,21 @@ Both `user` and `assistant` entries have `message.content` which is an **array o
 ### CLI Interface
 
 ```bash
-# Auto-detect most recent session across all projects
+# Auto-detect most recent CLI/IDE session
 node server.js
 
-# Fuzzy match a project by name (case-insensitive, matches path fragments)
+# List available sessions
+node server.js --list                       # all sessions (CLI + Desktop)
+node server.js --list projects              # CLI/IDE projects only
+node server.js --list desktop               # Desktop app sessions only
+
+# Fuzzy match a CLI project by name (case-insensitive, matches path fragments)
 node server.js --project ProjectA
 node server.js --project "my-app"
+
+# Claude Desktop app sessions (Code or Cowork)
+node server.js --desktop                    # most recent desktop session
+node server.js --desktop "car wash"         # fuzzy match on session title
 
 # Specific session file
 node server.js --transcript ~/.claude/projects/-Users-rew-Documents-Clawdocs-HQ/28055424-c736-4ffc-be35-a3904d63fe44.jsonl
@@ -120,7 +129,9 @@ node server.js --port 3200
 node server.js --help
 ```
 
-The `--project` flag does fuzzy matching against the decoded project directory slugs. If no match is found, it lists the 10 most recently active projects so you can see what's available.
+The `--project` flag does fuzzy matching against decoded project directory slugs. The `--desktop` flag searches Claude Desktop's Code and Cowork sessions by title (labeled `[Code]` or `[Cowork]` in listings). If either can't find a match, they list what's available.
+
+**Privacy note:** Auto-detect (no flags) only looks at CLI/IDE sessions. Desktop sessions require the explicit `--desktop` flag, since they may contain personal conversations not intended for sharing.
 
 ### API / WebSocket Protocol
 
@@ -285,7 +296,7 @@ That's it. Single npm dependency.
 
 ## How to Run (End User Experience)
 
-### Driver (Rew)
+### Driver
 
 ```bash
 # Start the relay — auto-detects the most recent session
@@ -301,13 +312,13 @@ node server.js --project ProjectA --scrollback 50
 
 Then use Claude Code normally in another terminal. The relay picks up new transcript entries via polling (1.5s) or instantly if hooks are configured.
 
-### Viewers (Will, Keith)
+### Viewers
 
 **Option A: Tailscale (preferred)** — see the in-app setup guide at `/help`
 
 All machines have Tailscale installed (one-time setup). Viewers open:
 ```
-http://<rew-tailscale-hostname>:3200
+http://<driver-tailscale-hostname>:3200
 ```
 Private network, no public exposure, stable hostname. The `/help` page has step-by-step Tailscale installation and connection instructions for both driver and viewers.
 
@@ -328,6 +339,8 @@ Either way, viewers open a URL, see the full conversation, can scroll back, copy
 - [x] Web viewer that renders user/assistant/tool messages with markdown + syntax highlighting
 - [x] Auto-detect active session OR accept explicit path
 - [x] Fuzzy project matching (`--project` flag with decoded slug matching)
+- [x] Claude Desktop session support (`--desktop` flag with title matching, labels Code vs Cowork)
+- [x] Session listing (`--list` flag to browse available projects and desktop sessions)
 - [x] File polling (1.5s) with optional hook notification for instant updates
 - [x] Auto-scroll with "New messages" pill
 - [x] Collapsible tool calls with smart input summaries

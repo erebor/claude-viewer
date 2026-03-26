@@ -28,11 +28,20 @@ Claude Code ──writes──> transcript.jsonl
 ## Usage
 
 ```bash
-# Auto-detect the most recently active session
+# Auto-detect the most recently active CLI/IDE session
 node server.js
 
-# Target a specific project (fuzzy match on directory name)
+# List available sessions
+node server.js --list                       # all sessions (CLI + Desktop)
+node server.js --list projects              # CLI/IDE projects only
+node server.js --list desktop               # Desktop app sessions only
+
+# Target a specific CLI/IDE project (fuzzy match on directory name)
 node server.js --project my-app
+
+# Claude Desktop app sessions (Code or Cowork)
+node server.js --desktop                    # most recent desktop session
+node server.js --desktop "car wash"         # fuzzy match on session title
 
 # Explicit transcript file
 node server.js --transcript ~/.claude/projects/-Users-me-src-my-app/SESSION-ID.jsonl
@@ -44,7 +53,9 @@ node server.js --scrollback 50
 node server.js --port 8080
 ```
 
-The `--project` flag does case-insensitive fuzzy matching against project directory names. If it can't find a match, it lists your 10 most recent projects.
+The `--project` flag does case-insensitive fuzzy matching against project directory names. The `--desktop` flag searches Claude Desktop's Code and Cowork sessions by title (labeled `[Code]` or `[Cowork]` in listings). If either can't find a match, they list what's available.
+
+Auto-detect (no flags) only looks at CLI/IDE sessions — Desktop sessions require the explicit `--desktop` flag, since they may contain personal conversations you didn't intend to share.
 
 ## Sharing with Teammates
 
