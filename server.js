@@ -476,7 +476,7 @@ wss.on("connection", (ws) => {
 setInterval(() => {
   const newEntries = readNewLines();
   broadcastEntries(newEntries);
-}, 1500);
+}, 200);
 
 // --- Start ---
 server.listen(port, () => {
