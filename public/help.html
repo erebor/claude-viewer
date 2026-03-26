@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Claude Code Viewer — Setup Guide</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: #f5f5f5;
+  color: #1a1a1a;
+  line-height: 1.6;
+}
+.container {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 40px 20px;
+}
+h1 {
+  font-size: 24px;
+  margin-bottom: 8px;
+}
+.subtitle {
+  color: #666;
+  margin-bottom: 32px;
+}
+h2 {
+  font-size: 18px;
+  margin: 32px 0 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #e0e0e0;
+}
+h3 {
+  font-size: 15px;
+  margin: 20px 0 8px;
+  color: #333;
+}
+p, li { margin: 6px 0; }
+ul, ol { margin: 8px 0 8px 24px; }
+code {
+  font-family: "SF Mono", "Fira Code", Menlo, monospace;
+  font-size: 13px;
+  background: #e8e8e8;
+  padding: 1px 6px;
+  border-radius: 3px;
+}
+pre {
+  background: #1e1e1e;
+  color: #d4d4d4;
+  border-radius: 8px;
+  padding: 14px 18px;
+  overflow-x: auto;
+  margin: 10px 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+pre code {
+  background: none;
+  padding: 0;
+  color: inherit;
+}
+.card {
+  background: #fff;
+  border: 1px solid #e0e0e0;
+  border-radius: 10px;
+  padding: 20px;
+  margin: 16px 0;
+}
+.card h3 { margin-top: 0; }
+.step-number {
+  display: inline-block;
+  width: 24px;
+  height: 24px;
+  background: #2563eb;
+  color: #fff;
+  border-radius: 50%;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 24px;
+  margin-right: 8px;
+}
+.role-tag {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.role-driver { background: #dbeafe; color: #1e40af; }
+.role-viewer { background: #dcfce7; color: #166534; }
+.warning {
+  background: #fef3c7;
+  border-left: 3px solid #f59e0b;
+  padding: 10px 14px;
+  border-radius: 0 6px 6px 0;
+  margin: 12px 0;
+  font-size: 14px;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 12px 0;
+  font-size: 14px;
+}
+th, td {
+  border: 1px solid #e0e0e0;
+  padding: 8px 12px;
+  text-align: left;
+}
+th { background: #f9fafb; font-weight: 600; }
+a { color: #2563eb; }
+.back-link {
+  display: inline-block;
+  margin-bottom: 20px;
+  font-size: 14px;
+  text-decoration: none;
+}
+.back-link:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="container">
+
+<a href="/" class="back-link">&larr; Back to Viewer</a>
+
+<h1>Claude Code Viewer — Setup Guide</h1>
+<p class="subtitle">How to share your Claude Code session with teammates over Tailscale</p>
+
+<!-- ====== OVERVIEW ====== -->
+<h2>How It Works</h2>
+<p>One person (the <strong>driver</strong>) runs Claude Code and the viewer server on their Mac. Everyone else (the <strong>viewers</strong>) opens a URL in their browser to watch the session live. Tailscale creates a private, encrypted network between all your Macs so viewers can reach the driver's machine without exposing anything to the public internet.</p>
+
+<!-- ====== INSTALL TAILSCALE ====== -->
+<h2>Step 1: Everyone Installs Tailscale</h2>
+<p>Both the driver and every viewer need Tailscale installed. This is a one-time setup.</p>
+
+<div class="card">
+  <h3>Recommended: Standalone App (not App Store)</h3>
+  <p>Download from <a href="https://tailscale.com/download/mac" target="_blank">tailscale.com/download/mac</a></p>
+  <p>The standalone variant has the most features. The Mac App Store version works too but has some sandbox limitations.</p>
+  <p><strong>Alternatively via Homebrew:</strong></p>
+  <pre><code>brew install --cask tailscale</code></pre>
+  <p><strong>Requires:</strong> macOS 12 (Monterey) or later.</p>
+</div>
+
+<h3>First Launch</h3>
+<ol>
+  <li>Open Tailscale from Applications (or the menu bar icon appears automatically)</li>
+  <li>Click <strong>Log in</strong> — you'll sign in via your browser with Google, GitHub, Apple, or Microsoft</li>
+  <li>macOS will ask you to authorize the network extension: go to <strong>System Settings &gt; General &gt; Login Items &amp; Extensions &gt; Network Extensions</strong> and toggle on <strong>Tailscale</strong></li>
+  <li>Done — your Mac is now on your private Tailscale network (called a "tailnet")</li>
+</ol>
+
+<!-- ====== INVITE VIEWERS ====== -->
+<h2>Step 2: Get Everyone on the Same Tailnet</h2>
+
+<p>All participants need to be on the <strong>same Tailscale network</strong>. There are two easy ways:</p>
+
+<div class="card">
+  <h3>Option A: Same Login (Simplest)</h3>
+  <p>If everyone signs into Tailscale with the same identity provider account (e.g., the same Google Workspace org or GitHub org), you're automatically on the same tailnet. Nothing else to do.</p>
+</div>
+
+<div class="card">
+  <h3>Option B: Invite External Users</h3>
+  <ol>
+    <li>The driver logs into <a href="https://login.tailscale.com/admin/users" target="_blank">login.tailscale.com/admin/users</a></li>
+    <li>Click <strong>Invite external users</strong></li>
+    <li>Enter your buddy's email and send the invite</li>
+    <li>They click the link, sign in, and their Mac joins your tailnet</li>
+  </ol>
+</div>
+
+<!-- ====== DRIVER SETUP ====== -->
+<h2>Step 3: Driver Setup</h2>
+<p><span class="role-tag role-driver">Driver</span> The person running Claude Code</p>
+
+<p><span class="step-number">1</span> <strong>Start the viewer server</strong></p>
+<pre><code>cd /path/to/claude-viewer
+node server.js</code></pre>
+<p>This starts the relay on <code>localhost:3200</code>.</p>
+
+<p><span class="step-number">2</span> <strong>Find your Tailscale machine name</strong></p>
+<pre><code>tailscale status</code></pre>
+<p>This prints something like:</p>
+<pre><code>100.64.1.42     rews-macbook         yourname@  macOS   -
+100.64.1.85     wills-macbook        will@      macOS   -</code></pre>
+<p>Your machine name is the second column (e.g., <code>rews-macbook</code>).</p>
+
+<p>You can also click the Tailscale menu bar icon — it shows your name and IP right there.</p>
+
+<p><span class="step-number">3</span> <strong>Share the URL with your viewers</strong></p>
+<p>Tell them to open:</p>
+<pre><code>http://rews-macbook:3200</code></pre>
+<p>Replace <code>rews-macbook</code> with your actual Tailscale machine name. That's it.</p>
+
+<div class="warning">
+  <strong>If the short name doesn't work</strong>, try the full name with your tailnet domain:
+  <code>http://rews-macbook.tailnet-name.ts.net:3200</code>
+  — you can find the full name in <code>tailscale status</code> or the admin console.
+</div>
+
+<!-- ====== VIEWER SETUP ====== -->
+<h2>Step 4: Viewer Setup</h2>
+<p><span class="role-tag role-viewer">Viewer</span> Everyone watching the session</p>
+
+<ol>
+  <li>Make sure Tailscale is running and connected (green icon in menu bar)</li>
+  <li>Open the URL the driver shared in any browser:
+    <pre><code>http://rews-macbook:3200</code></pre>
+  </li>
+  <li>You'll see the full conversation history and live updates as the driver works</li>
+  <li>Set your name in the chat bar at the bottom to comment</li>
+</ol>
+
+<p>Works from anywhere — same room, different office, different country. As long as Tailscale is connected, you can reach the driver's machine.</p>
+
+<!-- ====== QUICK REFERENCE ====== -->
+<h2>Quick Reference</h2>
+
+<table>
+  <tr><th>Who</th><th>What to Install</th><th>What to Do</th></tr>
+  <tr>
+    <td><strong>Driver</strong></td>
+    <td>Tailscale + Node.js</td>
+    <td>Run <code>node server.js</code>, share your Tailscale URL</td>
+  </tr>
+  <tr>
+    <td><strong>Viewer</strong></td>
+    <td>Tailscale only</td>
+    <td>Open the URL in a browser</td>
+  </tr>
+</table>
+
+<!-- ====== ALT: NGROK ====== -->
+<h2>Alternative: ngrok (No Tailscale Needed)</h2>
+
+<p>If your viewers can't install Tailscale, the driver can use <a href="https://ngrok.com" target="_blank">ngrok</a> to create a temporary public URL:</p>
+
+<pre><code>ngrok http 3200</code></pre>
+
+<p>This gives you a URL like <code>https://abc123.ngrok.app</code> that anyone can open — no install needed on the viewer side. Downsides: the URL changes each restart (unless you pay for a fixed subdomain), and it's publicly accessible, so don't share it broadly.</p>
+
+<!-- ====== TROUBLESHOOTING ====== -->
+<h2>Troubleshooting</h2>
+
+<div class="card">
+  <h3>"Can't reach the server"</h3>
+  <ul>
+    <li>Is Tailscale running on both machines? (Check menu bar icon — should be active/connected)</li>
+    <li>Are both machines on the same tailnet? Check <a href="https://login.tailscale.com/admin/machines" target="_blank">admin console &gt; Machines</a></li>
+    <li>Try the IP directly: <code>http://100.x.x.x:3200</code> (find the IP via <code>tailscale status</code>)</li>
+    <li>Is the server actually running? The driver should see "Viewer running at http://localhost:3200" in their terminal</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h3>"Hostname doesn't resolve"</h3>
+  <ul>
+    <li>MagicDNS should be on by default. Check Tailscale menu &gt; Preferences &gt; "Use Tailscale DNS settings" is enabled</li>
+    <li>Try the full domain: <code>http://machine-name.tailnet-name.ts.net:3200</code></li>
+    <li>As a fallback, use the Tailscale IP address instead of the hostname</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h3>"macOS blocked the network extension"</h3>
+  <ul>
+    <li>Go to <strong>System Settings &gt; General &gt; Login Items &amp; Extensions</strong></li>
+    <li>Scroll to <strong>Network Extensions</strong></li>
+    <li>Toggle on <strong>Tailscale</strong> and authorize with Touch ID or your password</li>
+  </ul>
+</div>
+
+</div>
+</body>
+</html>

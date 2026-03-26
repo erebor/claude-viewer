@@ -1,0 +1,909 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Claude Code Viewer</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css">
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: #f5f5f5;
+  color: #1a1a1a;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+#header {
+  background: #fff;
+  border-bottom: 1px solid #e0e0e0;
+  padding: 10px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+#header h1 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.header-info {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 13px;
+  color: #666;
+  position: relative;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  margin-right: 4px;
+}
+
+.status-dot.connected { background: #22c55e; }
+.status-dot.disconnected { background: #ef4444; }
+
+#conversation {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px;
+  scroll-behavior: smooth;
+}
+
+.entry {
+  max-width: 900px;
+  margin: 0 auto 16px;
+}
+
+.entry-user {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.entry-user .bubble {
+  background: #2563eb;
+  color: #fff;
+  border-radius: 16px 16px 4px 16px;
+  padding: 10px 16px;
+  max-width: 75%;
+  position: relative;
+}
+
+.entry-user .bubble a { color: #bfdbfe; }
+
+.entry-assistant .bubble {
+  background: #fff;
+  border: 1px solid #e0e0e0;
+  border-radius: 16px 16px 16px 4px;
+  padding: 14px 18px;
+  max-width: 90%;
+  position: relative;
+}
+
+.timestamp {
+  font-size: 11px;
+  color: #999;
+  margin-top: 4px;
+  text-align: right;
+}
+
+.entry-assistant .timestamp { text-align: left; }
+
+/* Markdown content */
+.bubble h1, .bubble h2, .bubble h3, .bubble h4 {
+  margin: 12px 0 6px;
+}
+.bubble h1:first-child, .bubble h2:first-child, .bubble h3:first-child { margin-top: 0; }
+.bubble p { margin: 6px 0; line-height: 1.5; }
+.bubble ul, .bubble ol { margin: 6px 0 6px 20px; }
+.bubble li { margin: 2px 0; line-height: 1.5; }
+.bubble pre {
+  background: #f6f8fa;
+  border-radius: 6px;
+  padding: 12px;
+  overflow-x: auto;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.entry-user .bubble pre { background: rgba(0,0,0,0.15); }
+.bubble code {
+  font-family: "SF Mono", "Fira Code", "Fira Mono", Menlo, monospace;
+  font-size: 13px;
+}
+.bubble p code, .bubble li code {
+  background: #f0f0f0;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+.entry-user .bubble p code, .entry-user .bubble li code {
+  background: rgba(0,0,0,0.15);
+}
+.bubble table {
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.bubble th, .bubble td {
+  border: 1px solid #ddd;
+  padding: 6px 10px;
+  text-align: left;
+}
+.bubble th { background: #f6f8fa; }
+.bubble blockquote {
+  border-left: 3px solid #ddd;
+  padding-left: 12px;
+  color: #666;
+  margin: 8px 0;
+}
+
+/* Tool calls */
+.tool-block {
+  max-width: 900px;
+  margin: 0 auto 8px;
+}
+
+.tool-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: #fafafa;
+  border: 1px solid #e5e5e5;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  color: #555;
+  user-select: none;
+}
+
+.tool-header:hover { background: #f0f0f0; }
+
+.tool-chevron {
+  transition: transform 0.15s;
+  font-size: 10px;
+  color: #999;
+}
+
+.tool-block.expanded .tool-chevron { transform: rotate(90deg); }
+
+.tool-name {
+  font-weight: 600;
+  color: #7c3aed;
+}
+
+.tool-summary {
+  color: #888;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.tool-body {
+  display: none;
+  border: 1px solid #e5e5e5;
+  border-top: none;
+  border-radius: 0 0 8px 8px;
+  margin-top: -8px;
+  padding: 12px 14px;
+  background: #fdfdfd;
+  font-family: "SF Mono", "Fira Code", Menlo, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.tool-block.expanded .tool-body { display: block; }
+
+.tool-result-label {
+  font-weight: 600;
+  color: #666;
+  margin-bottom: 4px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.tool-result-content {
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.tool-result-content.truncated { max-height: 280px; }
+
+.show-more-btn {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #2563eb;
+  cursor: pointer;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+/* Copy button */
+.copy-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: rgba(0,0,0,0.08);
+  border: none;
+  border-radius: 4px;
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+  color: inherit;
+  padding: 0;
+}
+.copy-btn { font-size: 14px; line-height: 1; }
+.bubble:hover .copy-btn { opacity: 1; }
+.tool-header .copy-btn {
+  position: static;
+  flex-shrink: 0;
+  opacity: 0.4;
+  color: #666;
+}
+.tool-header:hover .copy-btn { opacity: 1; }
+.copy-btn:hover { background: rgba(0,0,0,0.15); }
+
+/* Chat messages */
+.entry-chat {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.entry-chat .bubble {
+  border-radius: 12px;
+  padding: 8px 14px;
+  max-width: 75%;
+  position: relative;
+  color: #fff;
+}
+
+.chat-sender {
+  font-size: 11px;
+  font-weight: 700;
+  margin-bottom: 2px;
+  opacity: 0.85;
+}
+
+.entry-chat .bubble p { margin: 2px 0; line-height: 1.4; }
+.entry-chat .bubble img.chat-image {
+  max-width: 100%;
+  max-height: 400px;
+  border-radius: 6px;
+  margin-top: 4px;
+  display: block;
+}
+
+/* Drag-over indicator */
+#chat-bar.drag-over {
+  background: #eff6ff;
+  border-top-color: #2563eb;
+}
+#chat-bar.drag-over::after {
+  content: "Drop image here";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(37, 99, 235, 0.08);
+  color: #2563eb;
+  font-weight: 600;
+  font-size: 14px;
+  border-radius: 0;
+  pointer-events: none;
+}
+
+/* Chat input bar */
+#chat-bar {
+  background: #fff;
+  border-top: 1px solid #e0e0e0;
+  padding: 10px 20px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  position: relative;
+}
+
+#chat-name {
+  width: 100px;
+  padding: 7px 10px;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  font-size: 13px;
+  outline: none;
+}
+
+#chat-name:focus { border-color: #2563eb; }
+
+#chat-color {
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  padding: 0;
+  background: none;
+}
+
+#chat-input {
+  flex: 1;
+  padding: 7px 12px;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  font-size: 14px;
+  outline: none;
+}
+
+#chat-input:focus { border-color: #2563eb; }
+
+#chat-send {
+  padding: 7px 16px;
+  background: #2563eb;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+#chat-send:hover { background: #1d4ed8; }
+
+/* Viewers panel */
+#viewers-toggle {
+  cursor: pointer;
+  font-size: 13px;
+  color: #666;
+  position: relative;
+  user-select: none;
+}
+
+#viewers-toggle:hover { color: #333; }
+
+#viewers-panel {
+  display: none;
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 8px;
+  background: #fff;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+  min-width: 180px;
+  z-index: 200;
+  padding: 8px 0;
+}
+
+#viewers-toggle.open #viewers-panel { display: block; }
+
+.viewer-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+.viewer-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.viewer-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* New messages pill */
+#new-msg-pill {
+  display: none;
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #2563eb;
+  color: #fff;
+  padding: 8px 20px;
+  border-radius: 20px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+  z-index: 100;
+}
+
+#new-msg-pill:hover { background: #1d4ed8; }
+
+/* Responsive */
+@media (max-width: 600px) {
+  #conversation { padding: 12px; }
+  .entry-user .bubble, .entry-assistant .bubble { max-width: 95%; }
+  .header-info { gap: 8px; font-size: 12px; }
+}
+</style>
+</head>
+<body>
+
+<div id="header">
+  <h1>Claude Code Viewer</h1>
+  <div class="header-info">
+    <a href="/help" target="_blank" style="color:#2563eb;text-decoration:none;font-size:13px">Setup Guide</a>
+    <span id="entry-count">0 messages</span>
+    <span id="viewers-toggle" onclick="this.classList.toggle('open')">
+      <span id="viewer-count">0 viewers</span>
+      <div id="viewers-panel"></div>
+    </span>
+    <span><span class="status-dot disconnected" id="status-dot"></span><span id="status-text">Connecting...</span></span>
+  </div>
+</div>
+
+<div id="conversation"></div>
+<div id="new-msg-pill" onclick="scrollToBottom()">New messages</div>
+
+<div id="chat-bar">
+  <input type="text" id="chat-name" placeholder="Your name" maxlength="30">
+  <input type="color" id="chat-color" value="#e11d48" title="Pick your color">
+  <input type="text" id="chat-input" placeholder="Type a comment..." maxlength="2000">
+  <button id="chat-send" onclick="sendChat()">Send</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.1/marked.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script>
+marked.setOptions({
+  highlight: (code, lang) => {
+    if (lang && hljs.getLanguage(lang)) {
+      return hljs.highlight(code, { language: lang }).value;
+    }
+    return hljs.highlightAuto(code).value;
+  },
+  breaks: false,
+  gfm: true,
+});
+
+const conv = document.getElementById("conversation");
+const pill = document.getElementById("new-msg-pill");
+const statusDot = document.getElementById("status-dot");
+const statusText = document.getElementById("status-text");
+const entryCountEl = document.getElementById("entry-count");
+
+const chatNameInput = document.getElementById("chat-name");
+const chatColorInput = document.getElementById("chat-color");
+const chatInput = document.getElementById("chat-input");
+
+let autoScroll = true;
+let entryCount = 0;
+let currentWs = null;
+// Track tool_use blocks so we can attach results later
+const toolBlockMap = new Map(); // tool_use_id -> DOM element
+
+const viewerCountEl = document.getElementById("viewer-count");
+const viewersPanel = document.getElementById("viewers-panel");
+
+// Persist name in localStorage
+chatNameInput.value = localStorage.getItem("viewer-name") || "";
+chatNameInput.addEventListener("change", () => {
+  localStorage.setItem("viewer-name", chatNameInput.value);
+  if (currentWs) currentWs.send(JSON.stringify({ type: "set-name", name: chatNameInput.value }));
+});
+
+// Persist color preference
+const savedColor = localStorage.getItem("viewer-color");
+if (savedColor) chatColorInput.value = savedColor;
+chatColorInput.addEventListener("input", () => {
+  localStorage.setItem("viewer-color", chatColorInput.value);
+});
+
+conv.addEventListener("scroll", () => {
+  const atBottom = conv.scrollHeight - conv.scrollTop - conv.clientHeight < 80;
+  autoScroll = atBottom;
+  if (atBottom) pill.style.display = "none";
+});
+
+function scrollToBottom() {
+  conv.scrollTop = conv.scrollHeight;
+  autoScroll = true;
+  pill.style.display = "none";
+}
+
+function formatTime(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function escapeHtml(str) {
+  const div = document.createElement("div");
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+function toolSummary(name, input) {
+  if (!input) return "";
+  switch (name) {
+    case "Read": return input.file_path || "";
+    case "Write": return input.file_path || "";
+    case "Edit": return input.file_path || "";
+    case "Bash": return (input.command || "").slice(0, 100);
+    case "Glob": return input.pattern || "";
+    case "Grep": return `/${input.pattern || ""}/ ${input.path || ""}`;
+    case "Agent": return input.description || (input.prompt || "").slice(0, 80);
+    case "Skill": return input.skill || "";
+    default: return JSON.stringify(input).slice(0, 100);
+  }
+}
+
+function renderToolUse(block) {
+  const div = document.createElement("div");
+  div.className = "tool-block";
+  div.dataset.toolUseId = block.id;
+
+  const summary = toolSummary(block.name, block.input);
+  const inputStr = JSON.stringify(block.input, null, 2);
+
+  div.innerHTML = `
+    <div class="tool-header" onclick="if(!event.target.closest('.copy-btn'))this.parentElement.classList.toggle('expanded')">
+      <span class="tool-chevron">&#9654;</span>
+      <span class="tool-name">${escapeHtml(block.name)}</span>
+      <span class="tool-summary">${escapeHtml(summary)}</span>
+      ${copyBtnHtml()}
+    </div>
+    <div class="tool-body">
+      <div class="tool-result-label">Input</div>
+      <div>${escapeHtml(inputStr)}</div>
+      <div class="tool-result-placeholder"></div>
+    </div>
+  `;
+
+  toolBlockMap.set(block.id, div);
+  return div;
+}
+
+function renderToolResult(block) {
+  const toolUseId = block.tool_use_id;
+  const toolDiv = toolBlockMap.get(toolUseId);
+
+  let resultText = "";
+  if (typeof block.content === "string") {
+    resultText = block.content;
+  } else if (Array.isArray(block.content)) {
+    resultText = block.content.map(c => c.text || JSON.stringify(c)).join("\n");
+  } else if (block.output) {
+    resultText = block.output;
+  }
+
+  const lines = resultText.split("\n");
+  const truncated = lines.length > 20;
+  const displayText = truncated ? lines.slice(0, 20).join("\n") : resultText;
+
+  const resultHtml = `
+    <div style="margin-top: 10px;">
+      <div class="tool-result-label">Result</div>
+      <div class="tool-result-content ${truncated ? 'truncated' : ''}">${escapeHtml(displayText)}</div>
+      ${truncated ? `<span class="show-more-btn" onclick="expandResult(this, ${escapeHtml(JSON.stringify(JSON.stringify(resultText)))})">Show all ${lines.length} lines</span>` : ''}
+    </div>
+  `;
+
+  if (toolDiv) {
+    const placeholder = toolDiv.querySelector(".tool-result-placeholder");
+    if (placeholder) placeholder.innerHTML = resultHtml;
+    return null; // Don't render a separate element
+  }
+
+  // Orphaned result — render standalone
+  const div = document.createElement("div");
+  div.className = "tool-block";
+  div.innerHTML = `
+    <div class="tool-header" onclick="this.parentElement.classList.toggle('expanded')">
+      <span class="tool-chevron">&#9654;</span>
+      <span class="tool-name">Tool Result</span>
+      <span class="tool-summary">${escapeHtml(resultText.slice(0, 80))}</span>
+    </div>
+    <div class="tool-body">${resultHtml}</div>
+  `;
+  return div;
+}
+
+window.expandResult = function(btn, fullText) {
+  const container = btn.previousElementSibling;
+  container.classList.remove("truncated");
+  container.style.maxHeight = "none";
+  container.textContent = JSON.parse(fullText);
+  btn.remove();
+};
+
+function renderEntry(entry) {
+  const fragments = [];
+
+  if (entry.type === "user") {
+    // Gather text blocks for user prompt, render tool_results separately
+    const textParts = [];
+    for (const block of entry.content) {
+      if (block.type === "text") {
+        // Skip system-reminder content
+        if (block.text && block.text.includes("<system-reminder>")) continue;
+        textParts.push(block.text);
+      } else if (block.type === "tool_result") {
+        const el = renderToolResult(block);
+        if (el) fragments.push(el);
+      }
+    }
+    if (textParts.length > 0) {
+      const text = textParts.join("\n");
+      const div = document.createElement("div");
+      div.className = "entry entry-user";
+      div.innerHTML = `
+        <div>
+          <div class="bubble">
+            ${copyBtnHtml()}
+            <div>${marked.parse(text)}</div>
+          </div>
+          <div class="timestamp">${formatTime(entry.timestamp)}</div>
+        </div>
+      `;
+      fragments.push(div);
+    }
+  } else if (entry.type === "assistant") {
+    // Render blocks in order
+    let textAccum = [];
+
+    function flushText() {
+      if (textAccum.length === 0) return;
+      const text = textAccum.join("\n\n");
+      textAccum = [];
+      const div = document.createElement("div");
+      div.className = "entry entry-assistant";
+      div.innerHTML = `
+        <div>
+          <div class="bubble">
+            ${copyBtnHtml()}
+            <div>${marked.parse(text)}</div>
+          </div>
+          <div class="timestamp">${formatTime(entry.timestamp)}</div>
+        </div>
+      `;
+      fragments.push(div);
+    }
+
+    for (const block of entry.content) {
+      if (block.type === "text") {
+        textAccum.push(block.text);
+      } else if (block.type === "tool_use") {
+        flushText();
+        fragments.push(renderToolUse(block));
+      }
+    }
+    flushText();
+  }
+
+  return fragments;
+}
+
+function copyBtnHtml() {
+  return `<button class="copy-btn" onclick="copyText(this)" title="Copy to clipboard">\u2398</button>`;
+}
+
+window.copyText = function(btn) {
+  const bubble = btn.closest(".bubble") || btn.closest(".tool-header");
+  if (!bubble) return;
+  const clone = bubble.cloneNode(true);
+  clone.querySelectorAll(".copy-btn").forEach(b => b.remove());
+  const text = clone.textContent.trim();
+  navigator.clipboard.writeText(text).then(() => {
+    const orig = btn.textContent;
+    btn.textContent = "\u2713";
+    setTimeout(() => btn.textContent = orig, 1500);
+  });
+};
+
+function renderChatMessage(msg) {
+  const div = document.createElement("div");
+  div.className = "entry entry-chat";
+  const textHtml = msg.text ? `<div>${escapeHtml(msg.text)}</div>` : "";
+  const imgHtml = msg.imageUrl ? `<img class="chat-image" src="${escapeHtml(msg.imageUrl)}" alt="shared image">` : "";
+  div.innerHTML = `
+    <div>
+      <div class="bubble" style="background: ${escapeHtml(msg.color || '#666')}">
+        ${copyBtnHtml()}
+        <div class="chat-sender">${escapeHtml(msg.name || "Anonymous")}</div>
+        ${textHtml}
+        ${imgHtml}
+      </div>
+      <div class="timestamp">${formatTime(msg.timestamp)}</div>
+    </div>
+  `;
+  return div;
+}
+
+function updateViewers(viewers) {
+  viewerCountEl.textContent = `${viewers.length} viewer${viewers.length !== 1 ? "s" : ""}`;
+  viewersPanel.innerHTML = viewers.map(v => `
+    <div class="viewer-item">
+      <span class="viewer-dot" style="background:${escapeHtml(v.color)}"></span>
+      <span class="viewer-name">${escapeHtml(v.name)}</span>
+    </div>
+  `).join("");
+}
+
+function appendAndScroll(el) {
+  conv.appendChild(el);
+  if (autoScroll) {
+    scrollToBottom();
+  } else {
+    pill.style.display = "block";
+  }
+}
+
+function addEntry(entry) {
+  const elements = renderEntry(entry);
+  for (const el of elements) {
+    conv.appendChild(el);
+  }
+  entryCount++;
+  entryCountEl.textContent = `${entryCount} messages`;
+
+  if (autoScroll) {
+    scrollToBottom();
+  } else {
+    pill.style.display = "block";
+  }
+}
+
+window.sendChat = function() {
+  const text = chatInput.value.trim();
+  if (!text || !currentWs) return;
+  const name = chatNameInput.value.trim() || "Anonymous";
+  const color = localStorage.getItem("viewer-color") || chatColorInput.value;
+  currentWs.send(JSON.stringify({ type: "chat", name, text, color }));
+  chatInput.value = "";
+};
+
+chatInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    sendChat();
+  }
+});
+
+// --- Image drag-and-drop ---
+const chatBar = document.getElementById("chat-bar");
+
+chatBar.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  chatBar.classList.add("drag-over");
+});
+
+chatBar.addEventListener("dragleave", (e) => {
+  chatBar.classList.remove("drag-over");
+});
+
+chatBar.addEventListener("drop", (e) => {
+  e.preventDefault();
+  chatBar.classList.remove("drag-over");
+  const files = e.dataTransfer.files;
+  for (const file of files) {
+    if (!file.type.startsWith("image/")) continue;
+    uploadImage(file);
+  }
+});
+
+// Also support paste
+chatInput.addEventListener("paste", (e) => {
+  const items = e.clipboardData?.items;
+  if (!items) return;
+  for (const item of items) {
+    if (item.type.startsWith("image/")) {
+      e.preventDefault();
+      uploadImage(item.getAsFile());
+      return;
+    }
+  }
+});
+
+async function uploadImage(file) {
+  if (file.size > 10 * 1024 * 1024) {
+    alert("Image too large (max 10MB)");
+    return;
+  }
+  try {
+    const res = await fetch("/api/upload", {
+      method: "POST",
+      headers: { "Content-Type": file.type },
+      body: file,
+    });
+    const data = await res.json();
+    if (data.error) {
+      alert(data.error);
+      return;
+    }
+    // Send a chat message with the image URL
+    const name = chatNameInput.value.trim() || "Anonymous";
+    const color = localStorage.getItem("viewer-color") || chatColorInput.value;
+    const text = chatInput.value.trim();
+    currentWs.send(JSON.stringify({ type: "chat", name, text, color, imageUrl: data.url }));
+    chatInput.value = "";
+  } catch (err) {
+    alert("Upload failed: " + err.message);
+  }
+}
+
+// --- WebSocket ---
+function connect() {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(`${proto}//${location.host}/ws`);
+
+  currentWs = ws;
+
+  ws.onopen = () => {
+    statusDot.className = "status-dot connected";
+    statusText.textContent = "Connected";
+    // Tell the server our name so it shows up in the viewer list
+    const name = chatNameInput.value.trim();
+    if (name) ws.send(JSON.stringify({ type: "set-name", name }));
+  };
+
+  ws.onclose = () => {
+    statusDot.className = "status-dot disconnected";
+    statusText.textContent = "Disconnected";
+    setTimeout(connect, 2000);
+  };
+
+  ws.onerror = () => ws.close();
+
+  ws.onmessage = (evt) => {
+    const msg = JSON.parse(evt.data);
+    if (msg.type === "history") {
+      conv.innerHTML = "";
+      entryCount = 0;
+      toolBlockMap.clear();
+      // Set assigned color if user hasn't picked one
+      if (msg.assignedColor && !localStorage.getItem("viewer-color")) {
+        chatColorInput.value = msg.assignedColor;
+      }
+      // Merge transcript entries and chat messages by timestamp
+      const all = [
+        ...msg.entries.map(e => ({ kind: "entry", data: e, ts: e.timestamp })),
+        ...(msg.chatMessages || []).map(m => ({ kind: "chat", data: m, ts: m.timestamp })),
+      ].sort((a, b) => new Date(a.ts) - new Date(b.ts));
+      for (const item of all) {
+        if (item.kind === "entry") addEntry(item.data);
+        else appendAndScroll(renderChatMessage(item.data));
+      }
+    } else if (msg.type === "update") {
+      addEntry(msg.entry);
+    } else if (msg.type === "chat") {
+      appendAndScroll(renderChatMessage(msg.message));
+    } else if (msg.type === "viewers") {
+      updateViewers(msg.viewers);
+    }
+  };
+}
+
+connect();
+</script>
+</body>
+</html>

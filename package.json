@@ -1,0 +1,12 @@
+{
+  "name": "shared-claude-viewer",
+  "version": "1.0.0",
+  "description": "Watch a Claude Code session live in the browser",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.16.0"
+  }
+}
