@@ -13,7 +13,7 @@ Open `http://localhost:3200` in your browser.
 
 ## How It Works
 
-The relay server reads the JSONL transcript files that Claude Code writes to `~/.claude/projects/` and pushes updates to connected browsers over WebSocket. It polls the file every 1.5 seconds, or responds instantly if you configure [Claude Code hooks](#hooks).
+The relay server reads the JSONL transcript files that Claude Code writes to `~/.claude/projects/` and pushes updates to connected browsers over WebSocket. It polls the file every 200ms, or responds instantly if you configure [Claude Code hooks](#hooks).
 
 ```
 Claude Code ──writes──> transcript.jsonl
@@ -84,7 +84,7 @@ Share the generated URL. Viewers open it in any browser — no install needed.
 ## Features
 
 - **Live transcript** — user prompts, assistant responses (with full markdown + syntax highlighting), tool calls (collapsible), tool results
-- **Viewer chat** — text messages with per-viewer colors, interleaved with the transcript
+- **Viewer chat** — markdown messages with per-viewer colors, interleaved with the transcript
 - **Image sharing** — drag-and-drop or paste images into chat
 - **Viewer presence** — see who's connected (click the viewer count in the header)
 - **Copy button** — hover over any message to copy its content
@@ -93,7 +93,7 @@ Share the generated URL. Viewers open it in any browser — no install needed.
 
 ## Hooks
 
-For near-instant updates (instead of 1.5s polling), add this to your Claude Code settings (`~/.claude/settings.json`):
+For instant updates (instead of 200ms polling), add this to your Claude Code settings (`~/.claude/settings.json`):
 
 ```json
 {
