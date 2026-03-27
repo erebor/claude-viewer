@@ -75,7 +75,10 @@ body {
   border-radius: 16px 16px 4px 16px;
   padding: 10px 16px;
   max-width: 75%;
+  min-width: 0;
   position: relative;
+  overflow-wrap: break-word;
+  word-break: break-word;
 }
 
 .entry-user .bubble a { color: #bfdbfe; }
@@ -86,7 +89,10 @@ body {
   border-radius: 16px 16px 16px 4px;
   padding: 14px 18px;
   max-width: 90%;
+  min-width: 0;
   position: relative;
+  overflow-wrap: break-word;
+  word-break: break-word;
 }
 
 .timestamp {
@@ -144,6 +150,29 @@ body {
   color: #666;
   margin: 8px 0;
 }
+
+.image-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(0,0,0,0.12);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-style: italic;
+}
+.image-ref-block {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(0,0,0,0.12);
+  border-radius: 6px;
+  padding: 6px 10px;
+  margin: 4px 0;
+  font-size: 12px;
+  word-break: break-all;
+}
+.image-ref-block .image-ref-icon { flex-shrink: 0; }
 
 /* Tool calls */
 .tool-block {
@@ -272,8 +301,11 @@ body {
   border-radius: 12px;
   padding: 8px 14px;
   max-width: 75%;
+  min-width: 0;
   position: relative;
   color: #fff;
+  overflow-wrap: break-word;
+  word-break: break-word;
 }
 
 .chat-sender {
@@ -549,6 +581,19 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
+function styleImageRefs(html) {
+  // [Image: source: /path/to/file.ext]
+  html = html.replace(/\[Image:\s*source:\s*([^\]]+)\]/g, (_, p) => {
+    const filename = p.trim().split("/").pop();
+    return `<span class="image-ref-block"><span class="image-ref-icon">🖼</span> ${escapeHtml(filename)}</span>`;
+  });
+  // [Image #N]
+  html = html.replace(/\[Image\s*#(\d+)\]/g, (_, n) => {
+    return `<span class="image-ref">🖼 Image #${n}</span>`;
+  });
+  return html;
+}
+
 function toolSummary(name, input) {
   if (!input) return "";
   switch (name) {
@@ -667,7 +712,7 @@ function renderEntry(entry) {
         <div>
           <div class="bubble">
             ${copyBtnHtml()}
-            <div>${marked.parse(text)}</div>
+            <div>${styleImageRefs(marked.parse(text))}</div>
           </div>
           <div class="timestamp">${formatTime(entry.timestamp)}</div>
         </div>
