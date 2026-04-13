@@ -51,9 +51,15 @@ node server.js --scrollback 50
 
 # Custom port
 node server.js --port 8080
+
+# Require a viewer password
+node server.js -p
+node server.js -p team-demo
 ```
 
 The `--project` flag does case-insensitive fuzzy matching against project directory names. The `--desktop` flag searches Claude Desktop's Code and Cowork sessions by title (labeled `[Code]` or `[Cowork]` in listings). If either can't find a match, they list what's available.
+
+Use `-p` or `--password` to protect the viewer. With no value, the server prints a generated secure password when it starts. With a value, that exact password is required before viewers can load the transcript, chat, or shared images.
 
 Auto-detect (no flags) only looks at CLI/IDE sessions — Desktop sessions require the explicit `--desktop` flag, since they may contain personal conversations you didn't intend to share.
 
@@ -80,6 +86,8 @@ ngrok http 3200
 ```
 
 Share the generated URL. Viewers open it in any browser — no install needed.
+
+If you start the server with `-p`, share the password separately from the URL. Use the `https://` ngrok URL (not raw `http://your-ip:3200` over a LAN) so the password stays encrypted in transit.
 
 ## Features
 

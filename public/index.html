@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Claude Code Viewer</title>
+<!-- CLAUDE_VIEWER_CONFIG -->
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css">
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -15,6 +16,10 @@ body {
   height: 100vh;
   display: flex;
   flex-direction: column;
+}
+
+body.auth-locked {
+  overflow: hidden;
 }
 
 #header {
@@ -470,6 +475,80 @@ body {
 
 #new-msg-pill:hover { background: #1d4ed8; }
 
+#auth-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.55);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 500;
+  padding: 20px;
+}
+
+#auth-overlay.visible {
+  display: flex;
+}
+
+.auth-card {
+  width: min(420px, 100%);
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.2);
+  padding: 28px;
+}
+
+.auth-card h2 {
+  font-size: 22px;
+  margin-bottom: 8px;
+}
+
+.auth-card p {
+  color: #475569;
+  line-height: 1.5;
+  margin-bottom: 18px;
+}
+
+#auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+#password-input {
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  font-size: 15px;
+  outline: none;
+}
+
+#password-input:focus {
+  border-color: #2563eb;
+}
+
+#auth-submit {
+  padding: 11px 14px;
+  border: none;
+  border-radius: 10px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#auth-submit:hover {
+  background: #1d4ed8;
+}
+
+#auth-error {
+  min-height: 20px;
+  color: #dc2626;
+  font-size: 13px;
+}
+
 /* Responsive */
 @media (max-width: 600px) {
   #conversation { padding: 12px; }
@@ -503,10 +582,23 @@ body {
   <button id="chat-send" onclick="sendChat()">Send</button>
 </div>
 
+<div id="auth-overlay" aria-hidden="true">
+  <div class="auth-card">
+    <h2>Viewer Password Required</h2>
+    <p>Enter the password shared by the session host to view this live transcript.</p>
+    <form id="auth-form">
+      <input type="password" id="password-input" placeholder="Password" autocomplete="current-password">
+      <button type="submit" id="auth-submit">Unlock Viewer</button>
+      <div id="auth-error"></div>
+    </form>
+  </div>
+</div>
+
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.1/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.8/purify.min.js"></script>
 <script>
+window.CLAUDE_VIEWER_CONFIG = window.CLAUDE_VIEWER_CONFIG || { passwordRequired: false, authenticated: true };
 DOMPurify.addHook("afterSanitizeAttributes", function(node) {
   if (node.tagName === "A") {
     node.setAttribute("target", "_blank");
@@ -542,6 +634,10 @@ const toolBlockMap = new Map(); // tool_use_id -> DOM element
 
 const viewerCountEl = document.getElementById("viewer-count");
 const viewersPanel = document.getElementById("viewers-panel");
+const authOverlay = document.getElementById("auth-overlay");
+const authForm = document.getElementById("auth-form");
+const passwordInput = document.getElementById("password-input");
+const authError = document.getElementById("auth-error");
 
 // Persist name in localStorage
 chatNameInput.value = localStorage.getItem("viewer-name") || "";
@@ -825,6 +921,18 @@ function addEntry(entry) {
   }
 }
 
+function setLockedState(locked) {
+  authOverlay.classList.toggle("visible", locked);
+  authOverlay.setAttribute("aria-hidden", locked ? "false" : "true");
+  document.body.classList.toggle("auth-locked", locked);
+  if (locked) {
+    setTimeout(() => passwordInput.focus(), 0);
+  } else {
+    passwordInput.value = "";
+    authError.textContent = "";
+  }
+}
+
 window.sendChat = function() {
   const text = chatInput.value.trim();
   if (!text || !currentWs) return;
@@ -833,6 +941,36 @@ window.sendChat = function() {
   currentWs.send(JSON.stringify({ type: "chat", name, text, color }));
   chatInput.value = "";
 };
+
+authForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  authError.textContent = "";
+  const password = passwordInput.value;
+  if (!password) {
+    authError.textContent = "Enter the viewer password.";
+    return;
+  }
+
+  try {
+    const res = await fetch("/api/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      authError.textContent = data.error || "Authentication failed.";
+      passwordInput.select();
+      return;
+    }
+
+    window.CLAUDE_VIEWER_CONFIG.authenticated = true;
+    setLockedState(false);
+    connect(true);
+  } catch (err) {
+    authError.textContent = "Authentication failed. Try again.";
+  }
+});
 
 chatInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) {
@@ -904,7 +1042,20 @@ async function uploadImage(file) {
 }
 
 // --- WebSocket ---
-function connect() {
+function connect(forceReconnect = false) {
+  if (window.CLAUDE_VIEWER_CONFIG.passwordRequired && !window.CLAUDE_VIEWER_CONFIG.authenticated) {
+    setLockedState(true);
+    statusDot.className = "status-dot disconnected";
+    statusText.textContent = "Password required";
+    return;
+  }
+
+  if (currentWs && !forceReconnect) return;
+  if (currentWs) {
+    currentWs.onclose = null;
+    currentWs.close();
+  }
+
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(`${proto}//${location.host}/ws`);
 
@@ -919,7 +1070,12 @@ function connect() {
   };
 
   ws.onclose = () => {
+    currentWs = null;
     statusDot.className = "status-dot disconnected";
+    if (window.CLAUDE_VIEWER_CONFIG.passwordRequired && !window.CLAUDE_VIEWER_CONFIG.authenticated) {
+      statusText.textContent = "Password required";
+      return;
+    }
     statusText.textContent = "Disconnected";
     setTimeout(connect, 2000);
   };
@@ -955,6 +1111,7 @@ function connect() {
   };
 }
 
+setLockedState(window.CLAUDE_VIEWER_CONFIG.passwordRequired && !window.CLAUDE_VIEWER_CONFIG.authenticated);
 connect();
 </script>
 </body>

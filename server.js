@@ -1,6 +1,7 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
 const { WebSocketServer } = require("ws");
 const os = require("os");
 
@@ -13,6 +14,15 @@ let desktopFilter = null;
 let listMode = null; // "projects", "desktop", or "all"
 let port = 3200;
 let scrollback = 0; // 0 = unlimited
+let viewerPassword = null;
+let viewerPasswordGenerated = false;
+
+function generatePassword() {
+  return crypto.randomBytes(18).toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+}
 
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--transcript" && args[i + 1]) {
@@ -36,6 +46,13 @@ for (let i = 0; i < args.length; i++) {
     port = parseInt(args[++i], 10);
   } else if (args[i] === "--scrollback" && args[i + 1]) {
     scrollback = parseInt(args[++i], 10);
+  } else if (args[i] === "-p" || args[i] === "--password") {
+    if (args[i + 1] && !args[i + 1].startsWith("-")) {
+      viewerPassword = args[++i];
+    } else {
+      viewerPassword = generatePassword();
+      viewerPasswordGenerated = true;
+    }
   } else if (args[i] === "--help" || args[i] === "-h") {
     console.log(`Usage: node server.js [options]
 
@@ -55,6 +72,9 @@ Options:
   --transcript <path>    Use a specific .jsonl transcript file
   --port <number>        Port to listen on (default: 3200)
   --scrollback <number>  Only send the last N entries to new viewers (default: all)
+  -p, --password [value] Require a viewer password
+                         With no value: generates a secure password
+                         With a value: uses that password
 
 Examples:
   node server.js                                    # auto-detect most recent session anywhere
@@ -64,6 +84,8 @@ Examples:
   node server.js --desktop                          # most recent Claude Desktop session
   node server.js --desktop "car wash"               # desktop session matching title
   node server.js --scrollback 50                    # new viewers only see the last 50 messages
+  node server.js -p                                 # generate a secure viewer password
+  node server.js -p team-demo                       # require "team-demo" to view
   node server.js --transcript ~/.claude/projects/-Users-rew-src-ProjectA/abc123.jsonl
 `);
     process.exit(0);
@@ -362,6 +384,12 @@ if (!transcriptPath) {
 }
 
 console.log(`Watching transcript: ${transcriptPath}`);
+if (viewerPassword) {
+  console.log(`Viewer password: ${viewerPassword}`);
+  if (!viewerPasswordGenerated && viewerPassword.length < 12) {
+    console.log(`  note: short passwords are easier to guess over a public tunnel — consider \`-p\` (no value) to auto-generate a strong one`);
+  }
+}
 
 // --- Chat + Transcript state ---
 const chatMessages = []; // viewer chat messages
@@ -447,6 +475,45 @@ const MIME_TYPES = {
   ".webp": "image/webp",
 };
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10MB
+const authCookieName = "claude_viewer_auth";
+const authSessions = new Set();
+
+function parseCookies(header) {
+  const cookies = {};
+  if (!header) return cookies;
+  for (const part of header.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const value = part.slice(idx + 1).trim();
+    cookies[key] = decodeURIComponent(value);
+  }
+  return cookies;
+}
+
+function getAuthToken(req) {
+  return parseCookies(req.headers.cookie || "")[authCookieName] || null;
+}
+
+function isAuthenticated(req) {
+  if (!viewerPassword) return true;
+  const token = getAuthToken(req);
+  return !!token && authSessions.has(token);
+}
+
+function unauthorizedJson(res) {
+  res.writeHead(401, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ error: "Password required" }));
+}
+
+function readRequestBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
 
 // --- HTTP server ---
 const server = http.createServer((req, res) => {
@@ -455,8 +522,18 @@ const server = http.createServer((req, res) => {
       path.join(__dirname, "public", "index.html"),
       "utf-8"
     );
+    const marker = "<!-- CLAUDE_VIEWER_CONFIG -->";
+    if (!html.includes(marker)) {
+      res.writeHead(500, { "Content-Type": "text/plain" });
+      res.end(`index.html is missing the ${marker} marker — cannot inject viewer config`);
+      return;
+    }
+    const configScript = `<script>window.CLAUDE_VIEWER_CONFIG=${JSON.stringify({
+      passwordRequired: !!viewerPassword,
+      authenticated: isAuthenticated(req),
+    })};</script>`;
     res.writeHead(200, { "Content-Type": "text/html" });
-    res.end(html);
+    res.end(html.replace(marker, configScript));
     return;
   }
 
@@ -471,6 +548,10 @@ const server = http.createServer((req, res) => {
   }
 
   if (req.method === "GET" && req.url === "/api/status") {
+    if (!isAuthenticated(req)) {
+      unauthorizedJson(res);
+      return;
+    }
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(
       JSON.stringify({
@@ -478,13 +559,76 @@ const server = http.createServer((req, res) => {
         entryCount: entries.length,
         lastTimestamp: entries[entries.length - 1]?.timestamp || null,
         connected: true,
+        passwordRequired: !!viewerPassword,
       })
     );
     return;
   }
 
+  if (req.method === "POST" && req.url === "/api/auth") {
+    readRequestBody(req)
+      .then((buf) => {
+        let body = {};
+        try {
+          body = JSON.parse(buf.toString("utf-8") || "{}");
+        } catch {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Invalid JSON" }));
+          return;
+        }
+
+        if (!viewerPassword) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, passwordRequired: false }));
+          return;
+        }
+
+        if (typeof body.password !== "string") {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Password is required" }));
+          return;
+        }
+
+        const provided = Buffer.from(body.password, "utf8");
+        const expected = Buffer.from(viewerPassword, "utf8");
+        const matches = provided.length === expected.length && crypto.timingSafeEqual(provided, expected);
+
+        if (!matches) {
+          res.writeHead(401, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Incorrect password" }));
+          return;
+        }
+
+        const token = crypto.randomBytes(24).toString("hex");
+        authSessions.add(token);
+        const isHttps = req.socket.encrypted || req.headers["x-forwarded-proto"] === "https";
+        const cookieParts = [
+          `${authCookieName}=${encodeURIComponent(token)}`,
+          "HttpOnly",
+          "SameSite=Lax",
+          "Path=/",
+        ];
+        if (isHttps) cookieParts.push("Secure");
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "Set-Cookie": cookieParts.join("; "),
+        });
+        res.end(JSON.stringify({ ok: true, passwordRequired: true }));
+      })
+      .catch(() => {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Authentication failed" }));
+      });
+    return;
+  }
+
   // Serve uploaded images
   if (req.method === "GET" && req.url.startsWith("/api/images/")) {
+    if (!isAuthenticated(req)) {
+      res.writeHead(401);
+      res.end("Password required");
+      return;
+    }
     const filename = path.basename(req.url.slice("/api/images/".length));
     if (filename.includes("..") || filename.includes("/")) {
       res.writeHead(400);
@@ -507,6 +651,10 @@ const server = http.createServer((req, res) => {
 
   // Upload image
   if (req.method === "POST" && req.url === "/api/upload") {
+    if (!isAuthenticated(req)) {
+      unauthorizedJson(res);
+      return;
+    }
     const chunks = [];
     let size = 0;
     req.on("data", (chunk) => {
@@ -558,7 +706,7 @@ const server = http.createServer((req, res) => {
 });
 
 // --- WebSocket ---
-const wss = new WebSocketServer({ server, path: "/ws" });
+const wss = new WebSocketServer({ noServer: true });
 
 const COLORS = [
   "#e11d48", "#db2777", "#c026d3", "#9333ea", "#7c3aed",
@@ -670,6 +818,24 @@ wss.on("connection", (ws) => {
   ws.on("close", () => {
     console.log("Viewer disconnected");
     broadcastViewers();
+  });
+});
+
+server.on("upgrade", (req, socket, head) => {
+  const pathname = (req.url || "").split("?")[0];
+  if (pathname !== "/ws") {
+    socket.destroy();
+    return;
+  }
+
+  if (!isAuthenticated(req)) {
+    socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    wss.emit("connection", ws, req);
   });
 });
 
