@@ -11,7 +11,9 @@ let transcriptPath = null;
 let projectFilter = null;
 let desktopMode = false;
 let desktopFilter = null;
-let listMode = null; // "projects", "desktop", or "all"
+let copilotMode = false;
+let copilotFilter = null;
+let listMode = null; // "projects", "desktop", "copilot", or "all"
 let port = 3200;
 let scrollback = 0; // 0 = unlimited
 let viewerPassword = null;
@@ -35,9 +37,15 @@ for (let i = 0; i < args.length; i++) {
     if (args[i + 1] && !args[i + 1].startsWith("--")) {
       desktopFilter = args[++i];
     }
+  } else if (args[i] === "--copilot") {
+    copilotMode = true;
+    // Optional filter after --copilot
+    if (args[i + 1] && !args[i + 1].startsWith("--")) {
+      copilotFilter = args[++i];
+    }
   } else if (args[i] === "--list") {
     const next = args[i + 1];
-    if (next === "desktop" || next === "projects" || next === "all") {
+    if (next === "desktop" || next === "projects" || next === "copilot" || next === "all") {
       listMode = args[++i];
     } else {
       listMode = "all";
@@ -65,10 +73,16 @@ Options:
                          With a filter: fuzzy match on session title
                          e.g. --desktop
                               --desktop "humidifier"
+  --copilot [filter]     Use a GitHub Copilot CLI session
+                         With no filter: picks the most recent Copilot session
+                         With a filter: fuzzy match on cwd or first prompt
+                         e.g. --copilot
+                              --copilot "my-app"
   --list [group]         List available sessions and exit
-                         --list             all sessions (projects + desktop)
+                         --list             all sessions (projects + desktop + copilot)
                          --list projects    CLI/IDE projects only
                          --list desktop     Desktop app sessions only
+                         --list copilot     GitHub Copilot CLI sessions only
   --transcript <path>    Use a specific .jsonl transcript file
   --port <number>        Port to listen on (default: 3200)
   --scrollback <number>  Only send the last N entries to new viewers (default: all)
@@ -83,6 +97,8 @@ Examples:
   node server.js --project ProjectA                 # latest session in a project matching "ProjectA"
   node server.js --desktop                          # most recent Claude Desktop session
   node server.js --desktop "car wash"               # desktop session matching title
+  node server.js --copilot                          # most recent GitHub Copilot CLI session
+  node server.js --copilot "my-app"                 # copilot session matching cwd/first prompt
   node server.js --scrollback 50                    # new viewers only see the last 50 messages
   node server.js -p                                 # generate a secure viewer password
   node server.js -p team-demo                       # require "team-demo" to view
@@ -98,6 +114,8 @@ const desktopDirs = [
   path.join(os.homedir(), "Library", "Application Support", "Claude", "local-agent-mode-sessions"),
   path.join(os.homedir(), "Library", "Application Support", "Claude", "claude-code-sessions"),
 ];
+// GitHub Copilot CLI stores one events.jsonl per session under here.
+const copilotDir = path.join(os.homedir(), ".copilot", "session-state");
 
 function findLatestJsonl(dir) {
   let newest = null;
@@ -244,6 +262,115 @@ function findDesktopTranscript(filter) {
   return match.auditPath;
 }
 
+// --- Copilot session discovery ---
+// Read light metadata (cwd, first user prompt) from a Copilot events.jsonl
+// without loading the whole file into the entry list.
+function readCopilotMeta(eventsPath) {
+  const meta = { cwd: "", firstPrompt: "", startTime: 0 };
+  let raw;
+  try {
+    raw = fs.readFileSync(eventsPath, "utf-8");
+  } catch {
+    return meta;
+  }
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    let obj;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const d = obj.data || {};
+    if (obj.type === "session.start") {
+      meta.cwd = d.context?.cwd || meta.cwd;
+      if (d.startTime) meta.startTime = Date.parse(d.startTime) || meta.startTime;
+    } else if (obj.type === "user.message" && !meta.firstPrompt) {
+      meta.firstPrompt = (d.content || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    }
+    if (meta.cwd && meta.firstPrompt) break;
+  }
+  return meta;
+}
+
+function findCopilotSessions() {
+  const sessions = [];
+  if (!fs.existsSync(copilotDir)) return sessions;
+
+  let dirs;
+  try {
+    dirs = fs.readdirSync(copilotDir, { withFileTypes: true }).filter((e) => e.isDirectory());
+  } catch {
+    return sessions;
+  }
+
+  for (const dir of dirs) {
+    const eventsPath = path.join(copilotDir, dir.name, "events.jsonl");
+    if (!fs.existsSync(eventsPath)) continue; // dirs without a transcript aren't viewable
+
+    let mtime = 0;
+    try {
+      mtime = fs.statSync(eventsPath).mtimeMs;
+    } catch {}
+
+    const meta = readCopilotMeta(eventsPath);
+    sessions.push({
+      id: dir.name,
+      cwd: meta.cwd,
+      firstPrompt: meta.firstPrompt,
+      auditPath: eventsPath,
+      mtime,
+    });
+  }
+
+  sessions.sort((a, b) => b.mtime - a.mtime);
+  return sessions;
+}
+
+function formatCopilotSession(s) {
+  const date = new Date(s.mtime).toLocaleDateString();
+  const dir = s.cwd ? path.basename(s.cwd) : s.id.slice(0, 8);
+  const prompt = s.firstPrompt ? `  "${s.firstPrompt}"` : "";
+  return `${dir}${prompt}  (${date})`;
+}
+
+function findCopilotTranscript(filter) {
+  const sessions = findCopilotSessions();
+
+  if (sessions.length === 0) {
+    console.error("No GitHub Copilot CLI sessions found.");
+    console.error(`Looked in: ${copilotDir}`);
+    process.exit(1);
+  }
+
+  if (!filter) {
+    const s = sessions[0];
+    console.log(`Copilot session: ${formatCopilotSession(s)}`);
+    return s.auditPath;
+  }
+
+  const lower = filter.toLowerCase();
+  const haystack = (s) => `${s.cwd} ${s.firstPrompt} ${s.id}`.toLowerCase();
+  let match = sessions.find((s) => haystack(s).includes(lower));
+
+  if (!match) {
+    const words = lower.split(/\s+/).filter(Boolean);
+    match = sessions.find((s) => words.every((w) => haystack(s).includes(w)));
+  }
+
+  if (!match) {
+    console.error(`No Copilot session matching "${filter}"`);
+    console.error("\nAvailable Copilot sessions:");
+    for (const s of sessions.slice(0, 10)) {
+      console.error(`  ${formatCopilotSession(s)}`);
+    }
+    process.exit(1);
+  }
+
+  console.log(`Copilot session: ${formatCopilotSession(match)}`);
+  return match.auditPath;
+}
+
 function findProjectDir(filter) {
   if (!fs.existsSync(claudeDir)) {
     console.error("No ~/.claude/projects directory found");
@@ -353,12 +480,27 @@ if (listMode) {
     }
   }
 
+  if (listMode === "copilot" || listMode === "all") {
+    const sessions = findCopilotSessions();
+    if (listMode === "all") console.log("");
+    if (sessions.length > 0) {
+      console.log("GitHub Copilot CLI Sessions:");
+      for (const s of sessions.slice(0, 15)) {
+        console.log(`  ${formatCopilotSession(s)}`);
+      }
+    } else {
+      console.log("GitHub Copilot CLI Sessions: (none found)");
+    }
+  }
+
   process.exit(0);
 }
 
 if (!transcriptPath) {
   if (desktopMode) {
     transcriptPath = findDesktopTranscript(desktopFilter);
+  } else if (copilotMode) {
+    transcriptPath = findCopilotTranscript(copilotFilter);
   } else if (projectFilter) {
     const searchDir = findProjectDir(projectFilter);
     console.log(`Matched project: ${searchDir}`);
@@ -368,22 +510,42 @@ if (!transcriptPath) {
       process.exit(1);
     }
   } else {
-    // Auto-detect: only check CLI/IDE projects (not desktop — those may contain personal content)
-    if (!fs.existsSync(claudeDir)) {
-      console.error("No ~/.claude/projects directory found.");
+    // Auto-detect: pick the most recent local coding session across Claude
+    // CLI/IDE projects and Copilot CLI (both are dev transcripts, unlike
+    // Desktop sessions which may contain personal content — those need --desktop).
+    const claudeLatest = fs.existsSync(claudeDir) ? findLatestJsonl(claudeDir) : null;
+    let claudeMtime = 0;
+    if (claudeLatest) {
+      try { claudeMtime = fs.statSync(claudeLatest).mtimeMs; } catch {}
+    }
+
+    const copilotSessions = findCopilotSessions();
+    const copilotLatest = copilotSessions[0] || null;
+    const copilotMtime = copilotLatest ? copilotLatest.mtime : 0;
+
+    if (!claudeLatest && !copilotLatest) {
+      console.error("No local sessions found.");
+      console.error("Looked in ~/.claude/projects/ and ~/.copilot/session-state/");
       console.error("(Use --desktop to view Claude Desktop app sessions.)");
       process.exit(1);
     }
-    transcriptPath = findLatestJsonl(claudeDir);
-    if (!transcriptPath) {
-      console.error("No .jsonl transcript files found in ~/.claude/projects/");
-      console.error("(Use --desktop to view Claude Desktop app sessions.)");
-      process.exit(1);
+
+    if (copilotLatest && copilotMtime > claudeMtime) {
+      console.log(`Copilot session: ${formatCopilotSession(copilotLatest)}`);
+      transcriptPath = copilotLatest.auditPath;
+    } else {
+      transcriptPath = claudeLatest;
     }
   }
 }
 
-console.log(`Watching transcript: ${transcriptPath}`);
+// Detect transcript format (Claude JSONL vs Copilot events.jsonl) so the
+// right parser is used for the initial read, polling, and hook updates.
+let transcriptFormat = detectFormat(transcriptPath);
+let copilotSessionId =
+  transcriptFormat === "copilot" ? path.basename(path.dirname(transcriptPath)) : null;
+
+console.log(`Watching transcript: ${transcriptPath} [${transcriptFormat}]`);
 if (viewerPassword) {
   console.log(`Viewer password: ${viewerPassword}`);
   if (!viewerPasswordGenerated && viewerPassword.length < 12) {
@@ -397,14 +559,33 @@ const entries = [];
 const uuidSet = new Set();
 let bytesRead = 0;
 
-function parseEntry(line) {
-  let obj;
+// Sniff whether a transcript is Claude's per-message JSONL or Copilot CLI's
+// per-event events.jsonl. Copilot events look like {type:"x.y", data, id,
+// timestamp, parentId}; Claude entries look like {type:"user", message, uuid}.
+function detectFormat(file) {
+  let raw;
   try {
-    obj = JSON.parse(line);
+    raw = fs.readFileSync(file, "utf-8");
   } catch {
-    return null;
+    return "claude";
   }
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    let obj;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (typeof obj.type === "string" && obj.type.includes(".") && "data" in obj && "id" in obj) {
+      return "copilot";
+    }
+    return "claude";
+  }
+  return "claude";
+}
 
+function parseClaudeEntry(obj) {
   if (obj.type !== "user" && obj.type !== "assistant") return null;
   if (obj.isSidechain) return null;
   if (uuidSet.has(obj.uuid)) return null;
@@ -425,6 +606,71 @@ function parseEntry(line) {
     sessionId: obj.sessionId,
     content,
   };
+}
+
+// Map one Copilot CLI event onto the viewer's internal entry shape
+// ({uuid, timestamp, type, sessionId, content:[blocks]}). Most event types
+// (session.*, system.message, permission.*, tool.execution_start,
+// assistant.turn_*) carry no viewer-visible content and return null.
+function parseCopilotEntry(obj) {
+  if (uuidSet.has(obj.id)) return null;
+  const d = obj.data || {};
+  const base = {
+    uuid: obj.id,
+    timestamp: obj.timestamp,
+    sessionId: copilotSessionId,
+  };
+
+  if (obj.type === "user.message") {
+    const text = d.content || "";
+    if (!text.trim()) return null;
+    uuidSet.add(obj.id);
+    return { ...base, type: "user", content: [{ type: "text", text }] };
+  }
+
+  if (obj.type === "assistant.message") {
+    const content = [];
+    if (d.content && d.content.trim()) {
+      content.push({ type: "text", text: d.content });
+    }
+    for (const req of d.toolRequests || []) {
+      content.push({
+        type: "tool_use",
+        id: req.toolCallId,
+        name: req.name,
+        input: req.arguments || {},
+      });
+    }
+    if (content.length === 0) return null; // empty turn (e.g. reasoning-only)
+    uuidSet.add(obj.id);
+    return { ...base, type: "assistant", content };
+  }
+
+  if (obj.type === "tool.execution_complete") {
+    // Tool results are attached to their tool_use block on the front-end by id,
+    // mirroring how Claude records results as a following user message.
+    const result = d.result || {};
+    let text = result.content || result.detailedContent || "";
+    if (!text && d.success === false) text = "(tool failed)";
+    uuidSet.add(obj.id);
+    return {
+      ...base,
+      type: "user",
+      content: [{ type: "tool_result", tool_use_id: d.toolCallId, content: text }],
+    };
+  }
+
+  return null;
+}
+
+function parseEntry(line) {
+  let obj;
+  try {
+    obj = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  return transcriptFormat === "copilot" ? parseCopilotEntry(obj) : parseClaudeEntry(obj);
 }
 
 function readNewLines() {

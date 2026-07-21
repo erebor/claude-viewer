@@ -693,6 +693,7 @@ function styleImageRefs(html) {
 function toolSummary(name, input) {
   if (!input) return "";
   switch (name) {
+    // Claude tools
     case "Read": return input.file_path || "";
     case "Write": return input.file_path || "";
     case "Edit": return input.file_path || "";
@@ -701,6 +702,15 @@ function toolSummary(name, input) {
     case "Grep": return `/${input.pattern || ""}/ ${input.path || ""}`;
     case "Agent": return input.description || (input.prompt || "").slice(0, 80);
     case "Skill": return input.skill || "";
+    // GitHub Copilot CLI tools (lowercase)
+    case "view": return input.path || input.file_path || "";
+    case "create": return input.path || "";
+    case "str_replace":
+    case "edit": return input.path || "";
+    case "bash": return (input.command || "").slice(0, 100);
+    case "glob": return input.pattern || "";
+    case "grep": return `/${input.pattern || input.query || ""}/ ${input.path || ""}`;
+    case "task": return input.description || (input.prompt || "").slice(0, 80);
     default: return JSON.stringify(input).slice(0, 100);
   }
 }
