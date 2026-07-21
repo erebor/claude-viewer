@@ -2,6 +2,8 @@
 
 Watch a Claude Code session live in your browser. One person (the "driver") uses Claude Code normally. Everyone else opens a URL and sees the full conversation — prompts, responses, tool calls — rendered with proper formatting in real time. Viewers can chat alongside the session and share images.
 
+Also works with Claude Desktop (Code/Cowork) sessions and [GitHub Copilot CLI](#usage) sessions — the server auto-detects the transcript format.
+
 ## Quick Start
 
 ```bash
@@ -13,7 +15,7 @@ Open `http://localhost:3200` in your browser.
 
 ## How It Works
 
-The relay server reads the JSONL transcript files that Claude Code writes to `~/.claude/projects/` and pushes updates to connected browsers over WebSocket. It polls the file every 200ms, or responds instantly if you configure [Claude Code hooks](#hooks).
+The relay server reads the JSONL transcript files that Claude Code writes to `~/.claude/projects/` (or the `events.jsonl` that GitHub Copilot CLI writes to `~/.copilot/session-state/`) and pushes updates to connected browsers over WebSocket. It polls the file every 200ms, or responds instantly if you configure [Claude Code hooks](#hooks). Copilot's event stream is normalized into the same internal shape, so tool calls and results render identically.
 
 ```
 Claude Code ──writes──> transcript.jsonl
@@ -32,9 +34,10 @@ Claude Code ──writes──> transcript.jsonl
 node server.js
 
 # List available sessions
-node server.js --list                       # all sessions (CLI + Desktop)
+node server.js --list                       # all sessions (CLI + Desktop + Copilot)
 node server.js --list projects              # CLI/IDE projects only
 node server.js --list desktop               # Desktop app sessions only
+node server.js --list copilot               # GitHub Copilot CLI sessions only
 
 # Target a specific CLI/IDE project (fuzzy match on directory name)
 node server.js --project my-app
@@ -42,6 +45,10 @@ node server.js --project my-app
 # Claude Desktop app sessions (Code or Cowork)
 node server.js --desktop                    # most recent desktop session
 node server.js --desktop "car wash"         # fuzzy match on session title
+
+# GitHub Copilot CLI sessions
+node server.js --copilot                    # most recent Copilot session
+node server.js --copilot my-app             # fuzzy match on cwd or first prompt
 
 # Explicit transcript file
 node server.js --transcript ~/.claude/projects/-Users-me-src-my-app/SESSION-ID.jsonl
@@ -57,11 +64,11 @@ node server.js -p
 node server.js -p team-demo
 ```
 
-The `--project` flag does case-insensitive fuzzy matching against project directory names. The `--desktop` flag searches Claude Desktop's Code and Cowork sessions by title (labeled `[Code]` or `[Cowork]` in listings). If either can't find a match, they list what's available.
+The `--project` flag does case-insensitive fuzzy matching against project directory names. The `--desktop` flag searches Claude Desktop's Code and Cowork sessions by title (labeled `[Code]` or `[Cowork]` in listings). The `--copilot` flag reads GitHub Copilot CLI sessions from `~/.copilot/session-state/` and fuzzy-matches on working directory or first prompt (Copilot sessions have no title). If any of these can't find a match, they list what's available.
 
 Use `-p` or `--password` to protect the viewer. With no value, the server prints a generated secure password when it starts. With a value, that exact password is required before viewers can load the transcript, chat, or shared images.
 
-Auto-detect (no flags) only looks at CLI/IDE sessions — Desktop sessions require the explicit `--desktop` flag, since they may contain personal conversations you didn't intend to share.
+Auto-detect (no flags) picks the most recently active local coding session across Claude CLI/IDE projects and GitHub Copilot CLI. Desktop sessions are excluded from auto-detect and require the explicit `--desktop` flag, since they may contain personal conversations you didn't intend to share.
 
 ## Sharing with Teammates
 
