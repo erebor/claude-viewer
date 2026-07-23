@@ -297,6 +297,21 @@ button, input, textarea { font-family: inherit; color: inherit; }
   overflow-wrap: break-word;
 }
 
+/* Prompts are shown verbatim, not as markdown — keep the terminal's line breaks */
+.entry-user .prose-content { white-space: pre-wrap; }
+
+/* Images dropped into the terminal (stored as base64 blocks in the transcript) */
+img.transcript-image {
+  max-width: 100%;
+  max-height: 480px;
+  border-radius: 6px;
+  margin-top: 10px;
+  display: block;
+  border: 1px solid var(--line);
+  cursor: zoom-in;
+}
+img.transcript-image.zoomed { max-height: none; cursor: zoom-out; }
+
 /* Assistant replies read as prose on the page — no box */
 .entry-assistant .prose {
   line-height: 1.65;
@@ -835,6 +850,25 @@ DOMPurify.addHook("afterSanitizeAttributes", function(node) {
   }
 });
 marked.setOptions({ breaks: false, gfm: true });
+// GFM strikethrough matches single tildes, so two shell prompts like
+// `Mac:~/src/...` in one paragraph strike out everything between them.
+// Require ~~double~~ tildes instead.
+marked.use({
+  tokenizer: {
+    del(src) {
+      const match = /^~~(?=\S)([\s\S]*?\S)~~/.exec(src);
+      if (match) {
+        return {
+          type: "del",
+          raw: match[0],
+          text: match[1],
+          tokens: this.lexer.inlineTokens(match[1]),
+        };
+      }
+      // No token and no `false` fallback: single-tilde del stays disabled.
+    },
+  },
+});
 
 // All markdown (transcript and chat) is sanitized before it touches the DOM.
 function renderMarkdown(text) {
@@ -844,6 +878,10 @@ function renderMarkdown(text) {
 // marked v12 no longer supports the `highlight` option — highlight after insert.
 function highlightIn(el) {
   el.querySelectorAll("pre code").forEach((block) => {
+    // Auto-detection colors random English words in plain-text blocks
+    // (commit messages, shell output) — only highlight declared languages.
+    const lang = [...block.classList].find((c) => c.startsWith("language-"));
+    if (!lang || lang === "language-plaintext" || lang === "language-text") return;
     try { hljs.highlightElement(block); } catch (e) {}
   });
 }
@@ -1001,6 +1039,25 @@ function renderToolUse(block) {
   return div;
 }
 
+// Image content blocks ({type:"image", source:{type:"base64"|"url", ...}})
+// carry their pixels in the transcript itself — render as an <img>.
+function imageBlockElement(block) {
+  const src = block.source || {};
+  let url = null;
+  if (src.type === "base64" && src.data) {
+    url = `data:${src.media_type || "image/png"};base64,${src.data}`;
+  } else if (src.type === "url" && src.url) {
+    url = src.url;
+  }
+  if (!url) return null;
+  const img = document.createElement("img");
+  img.className = "transcript-image";
+  img.src = url;
+  img.alt = "image from transcript";
+  img.addEventListener("click", () => img.classList.toggle("zoomed"));
+  return img;
+}
+
 function buildResultSection(resultText) {
   const lines = resultText.split("\n");
   const truncated = lines.length > 20;
@@ -1031,15 +1088,26 @@ function renderToolResult(block) {
   const toolDiv = toolBlockMap.get(toolUseId);
 
   let resultText = "";
+  const images = [];
   if (typeof block.content === "string") {
     resultText = block.content;
   } else if (Array.isArray(block.content)) {
-    resultText = block.content.map(c => c.text || JSON.stringify(c)).join("\n");
+    const parts = [];
+    for (const c of block.content) {
+      if (c && c.type === "image") {
+        const img = imageBlockElement(c);
+        if (img) images.push(img);
+      } else {
+        parts.push(c.text || JSON.stringify(c));
+      }
+    }
+    resultText = parts.join("\n");
   } else if (block.output) {
     resultText = block.output;
   }
 
   const section = buildResultSection(resultText);
+  for (const img of images) section.appendChild(img);
 
   if (toolDiv) {
     const placeholder = toolDiv.querySelector(".tool-result-placeholder");
@@ -1091,24 +1159,30 @@ function renderEntry(entry) {
   const fragments = [];
 
   if (entry.type === "user") {
-    // Gather text blocks for user prompt, render tool_results separately
+    // Gather text and image blocks for user prompt, render tool_results separately
     const textParts = [];
+    const images = [];
     for (const block of entry.content) {
       if (block.type === "text") {
         // Skip system-reminder content
         if (block.text && block.text.includes("<system-reminder>")) continue;
         textParts.push(block.text);
+      } else if (block.type === "image") {
+        const img = imageBlockElement(block);
+        if (img) images.push(img);
       } else if (block.type === "tool_result") {
         const el = renderToolResult(block);
         if (el) fragments.push(el);
       }
     }
-    if (textParts.length > 0) {
+    if (textParts.length > 0 || images.length > 0) {
       const text = textParts.join("\n");
       const div = entryScaffold("entry-user", '<span class="glyph">&#10095;</span>', "driver", entry.timestamp);
       const content = div.querySelector(".prose-content");
-      content.innerHTML = styleImageRefs(renderMarkdown(text));
-      highlightIn(content);
+      // Verbatim, not markdown: prompts are terminal input, and markdown would
+      // collapse single newlines and reinterpret shell text (~, #, indents).
+      content.innerHTML = styleImageRefs(escapeHtml(text));
+      for (const img of images) content.appendChild(img);
       fragments.push(div);
     }
   } else if (entry.type === "assistant") {
