@@ -15,6 +15,7 @@ let copilotMode = false;
 let copilotFilter = null;
 let listMode = null; // "projects", "desktop", "copilot", or "all"
 let port = 3200;
+let host = null;
 let scrollback = 0; // 0 = unlimited
 let viewerPassword = null;
 let viewerPasswordGenerated = false;
@@ -52,6 +53,8 @@ for (let i = 0; i < args.length; i++) {
     }
   } else if (args[i] === "--port" && args[i + 1]) {
     port = parseInt(args[++i], 10);
+  } else if (args[i] === "--host" && args[i + 1]) {
+    host = args[++i];
   } else if (args[i] === "--scrollback" && args[i + 1]) {
     scrollback = parseInt(args[++i], 10);
   } else if (args[i] === "-p" || args[i] === "--password") {
@@ -60,6 +63,18 @@ for (let i = 0; i < args.length; i++) {
     } else {
       viewerPassword = generatePassword();
       viewerPasswordGenerated = true;
+    }
+  } else if (args[i] === "--password-file" && args[i + 1]) {
+    const passwordFile = args[++i];
+    try {
+      viewerPassword = fs.readFileSync(passwordFile, "utf-8").trim();
+    } catch (error) {
+      console.error(`Could not read viewer password file: ${error.message}`);
+      process.exit(1);
+    }
+    if (!viewerPassword) {
+      console.error("Viewer password file is empty");
+      process.exit(1);
     }
   } else if (args[i] === "--help" || args[i] === "-h") {
     console.log(`Usage: node server.js [options]
@@ -85,10 +100,15 @@ Options:
                          --list copilot     GitHub Copilot CLI sessions only
   --transcript <path>    Use a specific .jsonl transcript file
   --port <number>        Port to listen on (default: 3200)
+  --host <address>       Address to listen on (default: all interfaces).
+                         Use 127.0.0.1 to bind loopback only when fronting
+                         the server with a tunnel (e.g. ngrok).
   --scrollback <number>  Only send the last N entries to new viewers (default: all)
   -p, --password [value] Require a viewer password
                          With no value: generates a secure password
                          With a value: uses that password
+  --password-file <path> Read the viewer password from a file (keeps it out
+                         of the process list and shell history)
 
 Examples:
   node server.js                                    # auto-detect most recent session anywhere
@@ -570,11 +590,10 @@ function sessionLabel() {
 }
 
 console.log(`Watching transcript: ${transcriptPath} [${transcriptFormat}]`);
-if (viewerPassword) {
+if (viewerPasswordGenerated) {
   console.log(`Viewer password: ${viewerPassword}`);
-  if (!viewerPasswordGenerated && viewerPassword.length < 12) {
-    console.log(`  note: short passwords are easier to guess over a public tunnel — consider \`-p\` (no value) to auto-generate a strong one`);
-  }
+} else if (viewerPassword && viewerPassword.length < 12) {
+  console.log(`  note: short passwords are easier to guess over a public tunnel — consider \`-p\` (no value) to auto-generate a strong one`);
 }
 
 // --- Chat + Transcript state ---
@@ -1117,6 +1136,7 @@ setInterval(() => {
 }, 200);
 
 // --- Start ---
-server.listen(port, () => {
-  console.log(`Viewer running at http://localhost:${port}`);
+server.listen(port, host, () => {
+  const displayHost = host || "localhost";
+  console.log(`Viewer running at http://${displayHost}:${port}`);
 });

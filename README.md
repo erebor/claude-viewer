@@ -59,14 +59,20 @@ node server.js --scrollback 50
 # Custom port
 node server.js --port 8080
 
+# Bind only to loopback (recommended when fronting the server with a tunnel)
+node server.js --host 127.0.0.1
+
 # Require a viewer password
 node server.js -p
 node server.js -p team-demo
+node server.js --password-file /path/to/password
 ```
 
 The `--project` flag does case-insensitive fuzzy matching against project directory names. The `--desktop` flag searches Claude Desktop's Code and Cowork sessions by title (labeled `[Code]` or `[Cowork]` in listings). The `--copilot` flag reads GitHub Copilot CLI sessions from `~/.copilot/session-state/` and fuzzy-matches on working directory or first prompt (Copilot sessions have no title). If any of these can't find a match, they list what's available.
 
-Use `-p` or `--password` to protect the viewer. With no value, the server prints a generated secure password when it starts. With a value, that exact password is required before viewers can load the transcript, chat, or shared images.
+Use `-p` or `--password` to protect the viewer. With no value, the server prints a generated secure password when it starts. With a value, that exact password is required before viewers can load the transcript, chat, or shared images. A password supplied with a value (or via `--password-file`) is **not** echoed to the console, so it stays out of your logs — only auto-generated passwords are printed. `--password-file` reads the password from a file, keeping it out of the process list and shell history.
+
+By default the server listens on all interfaces so teammates on your LAN or tailnet can reach it directly. When you instead front the server with a public tunnel (see [ngrok](#ngrok-no-install-for-viewers) below), pass `--host 127.0.0.1` so only the tunnel — not anyone else on the local network — can reach the raw port.
 
 Auto-detect (no flags) picks the most recently active local coding session across Claude CLI/IDE projects and GitHub Copilot CLI. Desktop sessions are excluded from auto-detect and require the explicit `--desktop` flag, since they may contain personal conversations you didn't intend to share.
 
@@ -91,12 +97,16 @@ First-time setup for the driver: [install ngrok](https://ngrok.com/download), th
 Then the driver runs:
 
 ```bash
+# In one terminal: start the viewer bound to loopback so only the tunnel can reach it
+node server.js -p --host 127.0.0.1
+
+# In another terminal: expose it
 ngrok http 3200
 ```
 
 Share the generated URL. Viewers open it in any browser — no install needed.
 
-If you start the server with `-p`, share the password separately from the URL. Use the `https://` ngrok URL (not raw `http://your-ip:3200` over a LAN) so the password stays encrypted in transit.
+If you start the server with `-p`, share the password separately from the URL. Use the `https://` ngrok URL (not raw `http://your-ip:3200` over a LAN) so the password stays encrypted in transit. Binding with `--host 127.0.0.1` ensures nobody else on your local network can hit the unencrypted port directly — only the ngrok tunnel can.
 
 ## Features
 
