@@ -99,6 +99,8 @@ If you start the server with `-p`, share the password separately from the URL. U
 ## Features
 
 - **Live transcript** — user prompts, assistant responses (with full markdown + syntax highlighting), tool calls (collapsible), tool results
+- **Light & dark themes** — follows your system preference, with a manual toggle in the header
+- **Session label** — the header shows which project/session you're watching
 - **Viewer chat** — markdown messages with per-viewer colors, interleaved with the transcript
 - **Image sharing** — drag-and-drop or paste images into chat
 - **Viewer presence** — see who's connected (click the viewer count in the header)
