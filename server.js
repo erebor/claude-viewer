@@ -545,6 +545,30 @@ let transcriptFormat = detectFormat(transcriptPath);
 let copilotSessionId =
   transcriptFormat === "copilot" ? path.basename(path.dirname(transcriptPath)) : null;
 
+// Human-readable label for the session, shown in the viewer header.
+// Claude transcript lines carry the exact cwd; the encoded project dir name
+// is ambiguous (dashes in dir names are indistinguishable from separators).
+function sessionLabel() {
+  if (transcriptFormat === "claude") {
+    try {
+      const raw = fs.readFileSync(transcriptPath, "utf-8");
+      for (const line of raw.split("\n").slice(0, 50)) {
+        if (!line.trim()) continue;
+        try {
+          const obj = JSON.parse(line);
+          if (obj.cwd) return path.basename(obj.cwd);
+        } catch {}
+      }
+    } catch {}
+  }
+  const dir = path.basename(path.dirname(transcriptPath));
+  if (dir.startsWith("-")) {
+    const decoded = dir.replace(/^-/, "/").replace(/-/g, "/");
+    return decoded.split("/").filter(Boolean).pop() || decoded;
+  }
+  return dir;
+}
+
 console.log(`Watching transcript: ${transcriptPath} [${transcriptFormat}]`);
 if (viewerPassword) {
   console.log(`Viewer password: ${viewerPassword}`);
@@ -777,6 +801,7 @@ const server = http.createServer((req, res) => {
     const configScript = `<script>window.CLAUDE_VIEWER_CONFIG=${JSON.stringify({
       passwordRequired: !!viewerPassword,
       authenticated: isAuthenticated(req),
+      sessionLabel: sessionLabel(),
     })};</script>`;
     res.writeHead(200, { "Content-Type": "text/html" });
     res.end(html.replace(marker, configScript));
