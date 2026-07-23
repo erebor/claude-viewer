@@ -86,7 +86,9 @@ See the in-app setup guide at `/help` for detailed instructions.
 
 ### ngrok (no install for viewers)
 
-The driver runs:
+First-time setup for the driver: [install ngrok](https://ngrok.com/download), then create a free account and add your authtoken by following the [ngrok setup guide](https://dashboard.ngrok.com/get-started/setup). This is a one-time step.
+
+Then the driver runs:
 
 ```bash
 ngrok http 3200
